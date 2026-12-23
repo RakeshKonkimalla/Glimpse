@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content">
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fab_capture"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_margin="6dp"
+        android:src="@drawable/ic_camera"
+        android:contentDescription="Capture screen"
+        android:backgroundTint="@color/primary"
+        android:tint="@color/on_primary"
+        android:clickable="false"
+        android:focusable="false"
+        android:alpha="0.92" />
+</FrameLayout>

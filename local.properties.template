@@ -1,0 +1,12 @@
+# ---------------------------------------------------------------
+# DO NOT COMMIT this file — it is listed in .gitignore
+# ---------------------------------------------------------------
+
+# Get your FREE Gemini API key at: https://aistudio.google.com/app/apikey
+GEMINI_API_KEY=AIzaSy-paste-your-key-here
+
+# Update this path to match your machine:
+# Windows example:
+sdk.dir=C\:\\Users\\rakes\\AppData\\Local\\Android\\Sdk
+# Mac example:
+# sdk.dir=/Users/yourname/Library/Android/sdk

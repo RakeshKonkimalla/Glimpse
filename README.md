@@ -4,6 +4,8 @@
 
 ## Live Demo
 
+🚀 **Try the Live Deployed Web Demo:** [https://rakeshkonkimalla.github.io/Glimpse/](https://rakeshkonkimalla.github.io/Glimpse/)
+
 ![Glimpse Interactive Demo](docs/glimpse-demo.gif)
 
 > 🎬 **Full-resolution MP4 video:** [`docs/glimpse-demo.mp4`](docs/glimpse-demo.mp4)

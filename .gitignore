@@ -1,10 +1,19 @@
+# Gradle & Android build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
 *.iml
-.gradle
-/local.properties
-/.idea
+.idea/
+
+# Node & local env
+web-demo/node_modules/
+web-demo/.env
+.env
+
+# OS & editor files
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-*.keystore
+Thumbs.db
+*.swp

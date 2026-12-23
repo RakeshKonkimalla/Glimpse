@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glimpse — Floating AI Screen Assistant Demo</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">📷</span>
+      <div>
+        <h1>Glimpse</h1>
+        <p>Floating Screenshot · Gemini AI · Multilingual Voice Assistant</p>
+      </div>
+    </div>
+    <div class="topbar-badges">
+      <span id="mode-badge" class="badge badge-info">Connecting…</span>
+      <span id="state-badge" class="badge badge-idle">STATE: IDLE</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel controls-panel">
+      <h2>1. Choose Capture Mode</h2>
+      <div class="mode-switch">
+        <button id="btn-mode-sim" class="btn btn-primary active" type="button">
+          📱 Simulated Android Screen
+        </button>
+        <button id="btn-mode-live" class="btn btn-outline" type="button">
+          🖥️ Live Screen Capture
+        </button>
+      </div>
+
+      <div id="sim-screen-picker" class="control-group">
+        <label for="screen-select">Sample Android Screen</label>
+        <select id="screen-select">
+          <option value="upi">UPI Payment Confirmation (₹1,250)</option>
+          <option value="train">IRCTC Vande Bharat Train Ticket</option>
+          <option value="settings">Android Accessibility Settings</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="lang-select">Voice &amp; AI Response Language</label>
+        <select id="lang-select">
+          <option value="en">English (en-US)</option>
+          <option value="te">తెలుగు — Telugu (te-IN)</option>
+          <option value="hi">हिन्दी — Hindi (hi-IN)</option>
+          <option value="ta">தமிழ் — Tamil (ta-IN)</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="question-input">Optional Question (or leave empty for Auto-Describe / Mic)</label>
+        <input
+          id="question-input"
+          type="text"
+          placeholder="e.g., How do I complete this payment?"
+          maxlength="300"
+        />
+      </div>
+
+      <div class="toggle-row">
+        <label class="checkbox-label">
+          <input id="toggle-mic" type="checkbox" />
+          <span>Use Browser Microphone (3s Web Speech API)</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="toggle-tts" type="checkbox" checked />
+          <span>Read Answer Aloud (TTS 🔊)</span>
+        </label>
+      </div>
+
+      <hr class="divider" />
+
+      <h2>2. Service State Machine</h2>
+      <ol class="pipeline-steps" id="pipeline-steps">
+        <li data-step="IDLE" class="active"><span>1</span> IDLE — Floating 📷 button ready</li>
+        <li data-step="CAPTURING"><span>2</span> CAPTURING — Hide FAB &amp; grab Bitmap</li>
+        <li data-step="LISTENING"><span>3</span> LISTENING — 3s multilingual mic window</li>
+        <li data-step="ANALYSING"><span>4</span> ANALYSING — Send Bitmap + prompt to AI</li>
+        <li data-step="SPEAKING"><span>5</span> SPEAKING — Overlay card + TTS read-aloud</li>
+      </ol>
+
+      <div class="capture-preview-box">
+        <div class="preview-header">
+          <span>Last Captured Bitmap</span>
+          <span id="capture-meta" class="muted">None yet</span>
+        </div>
+        <canvas id="capture-canvas" width="320" height="520" hidden></canvas>
+        <img id="capture-thumb" alt="Captured screenshot preview" hidden />
+        <p id="capture-empty" class="muted">Drag or tap the floating 📷 button on the phone to capture.</p>
+      </div>
+    </section>
+
+    <section class="stage-panel">
+      <div class="phone-frame" id="phone-frame">
+        <div class="phone-status-bar">
+          <span>9:41</span>
+          <span>Glimpse FGS Active 📷</span>
+          <span>5G · 94%</span>
+        </div>
+
+        <div class="phone-screen" id="phone-screen">
+          <div id="sim-viewport" class="sim-viewport"></div>
+          <video id="live-video" class="live-video" autoplay playsinline muted hidden></video>
+          <div id="capture-flash" class="capture-flash" aria-hidden="true"></div>
+
+          <button
+            id="floating-fab"
+            class="floating-fab"
+            type="button"
+            title="Drag to reposition · Click to capture"
+            aria-label="Capture screen with Glimpse"
+          >
+            📷
+          </button>
+
+          <div id="result-overlay" class="result-overlay" hidden>
+            <div class="overlay-header">
+              <span class="overlay-title">👁 Glimpse</span>
+              <div class="overlay-actions">
+                <button id="btn-copy" class="icon-btn" type="button" title="Copy response" hidden>📋</button>
+                <button id="btn-close" class="icon-btn" type="button" title="Dismiss">✕</button>
+              </div>
+            </div>
+            <div id="overlay-body" class="overlay-body"></div>
+          </div>
+        </div>
+
+        <div class="phone-nav-bar">
+          <span>◀</span><span>●</span><span>■</span>
+        </div>
+      </div>
+      <p class="stage-hint">
+        Tip: <strong>Drag</strong> the floating <strong>📷</strong> button anywhere on the screen, then <strong>click</strong> it to trigger the full capture → voice → AI → TTS loop.
+      </p>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

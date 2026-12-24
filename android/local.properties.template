@@ -2,8 +2,7 @@
 # DO NOT COMMIT local.properties — it is listed in .gitignore
 # ---------------------------------------------------------------
 
-# Get a Gemini API key at: https://aistudio.google.com/app/apikey
-GEMINI_API_KEY=your-gemini-api-key-here
+# Enter your Gemini key in the app at launch, not in this file.
 
 # Update this path to match your Android SDK location:
 # macOS example:

@@ -84,13 +84,15 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="1. Grant overlay, microphone, and notification permissions\n2. Tap Launch and allow screen recording\n3. Drag the 📷 button anywhere on screen\n4. Tap 📷 — Glimpse captures the screen\n5. Mic opens for 3 seconds — speak your question\n   in Telugu, Hindi, Tamil or English\n6. Stay silent for an automatic description\n7. Gemini answers in your language + reads aloud 🔊"
+                    android:text="1. Grant overlay, microphone, and notification permissions\n2. Tap Launch and allow screen recording\n3. Drag the 📷 button anywhere on screen\n4. Tap 📷 — Glimpse captures the screen\n5. Ask in your own language, then pause\n6. Stay silent for a description in your phone’s language\n7. Gemini answers in your language + reads aloud 🔊"
                     android:textSize="13sp"
                     android:lineSpacingExtra="4dp"
                     android:textColor="@color/text_secondary" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
+        <Button android:id="@+id/btn_test_voice" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="Test Telugu voice" />
         <Button
             android:id="@+id/btn_grant_permissions"
             android:layout_width="match_parent"

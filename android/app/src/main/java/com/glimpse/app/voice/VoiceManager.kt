@@ -1,200 +1,69 @@
 package com.glimpse.app.voice
 
 import android.content.Context
-import android.content.Intent
-import android.os.Bundle
+import android.media.AudioAttributes
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import java.util.Locale
+import java.util.UUID
 
-/**
- * VoiceManager
- *
- * Handles multilingual speech recognition (Telugu / Hindi / Tamil / English)
- * with a countdown display, and text-to-speech output in the detected language.
- */
-class VoiceManager(private val context: Context) {
-
-    companion object {
-        private const val TAG = "VoiceManager"
-    }
-
-    interface ListenCallback {
-        fun onListening()
-        fun onCountdown(secondsLeft: Int)
-        fun onResult(text: String, langCode: String)
-        fun onError(message: String)
-    }
-
+/** One active read-aloud. Stale callbacks must not close a newer overlay. */
+class VoiceManager(context: Context) {
     interface SpeakCallback {
-        fun onSpeakStart()
+        fun onSpeakStart() {}
         fun onSpeakDone()
+        fun onSpeakError(message: String)
     }
+    private val main = Handler(Looper.getMainLooper())
+    private var initStatus: Int? = null
+    private var active: String? = null
+    private var pending: (() -> Unit)? = null
+    private val engine = TextToSpeech(context.applicationContext) { status -> main.post {
+        initStatus = status
+        val task = pending
+        pending = null
+        task?.invoke()
+    } }
 
-    private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var preferredLocale: Locale = Locale.ENGLISH
-    private val handler = Handler(Looper.getMainLooper())
-    private var countdownRunnable: Runnable? = null
-
-    init {
-        tts = TextToSpeech(context) { status ->
-            ttsReady = (status == TextToSpeech.SUCCESS)
-            if (!ttsReady) Log.e(TAG, "TTS init failed: $status")
+    fun speak(text: String, langCode: String, cb: SpeakCallback) {
+        stopSpeaking()
+        val id = UUID.randomUUID().toString()
+        active = id
+        val locale = if (langCode.equals("te", ignoreCase = true))
+            Locale.forLanguageTag("te-IN") else Locale.forLanguageTag(langCode)
+        val unavailable = "No ${locale.displayLanguage} voice is available. In Android Settings, search for Text-to-speech, then install voice data for ${locale.displayLanguage}."
+        fun finish(error: String? = null) {
+            if (active != id) return
+            active = null
+            main.removeCallbacksAndMessages(id)
+            if (error == null) { Log.i("VoiceManager", "Playback completed: ${locale.toLanguageTag()}"); cb.onSpeakDone() }
+            else { Log.w("VoiceManager", "Playback failed: ${locale.toLanguageTag()} ($error)"); cb.onSpeakError(error) }
+        }
+        fun play() {
+            if (active != id) return
+            if (initStatus != TextToSpeech.SUCCESS) { finish("Android speech engine did not start. Check Text-to-speech settings."); return }
+            engine.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            if (engine.setLanguage(locale) < 0) { finish(unavailable); return }
+            val installed = engine.voices.orEmpty().filter { it.locale.language == locale.language && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
+            installed.sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.locale.country != locale.country })).firstOrNull()?.let { engine.voice = it }
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) { if (utteranceId == id) main.post { if (active == id) cb.onSpeakStart() } }
+                override fun onDone(utteranceId: String?) { if (utteranceId == id) main.post { finish() } }
+                @Deprecated("Android callback") override fun onError(utteranceId: String?) = onError(utteranceId, TextToSpeech.ERROR)
+                override fun onError(utteranceId: String?, errorCode: Int) { if (utteranceId == id) main.post {
+                    finish(if (errorCode == TextToSpeech.ERROR_NOT_INSTALLED_YET) unavailable else "Android could not play the ${locale.displayLanguage} voice (error $errorCode). Check your speech engine and voice data.")
+                } }
+            })
+            if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) finish("Android rejected the read-aloud request.")
+        }
+        if (initStatus != null) play() else {
+            pending = { play() }
+            main.postAtTime({ if (active == id && initStatus == null) { pending = null; finish("Speech engine timed out. Try again or check Text-to-speech settings.") } }, id, android.os.SystemClock.uptimeMillis()+10000)
         }
     }
-
-    fun startListening(seconds: Int = 3, cb: ListenCallback) {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            cb.onError("Speech recognition not available.")
-            return
-        }
-
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context)
-
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) {
-                cb.onListening()
-                startCountdown(seconds, cb)
-            }
-
-            override fun onResults(results: Bundle?) {
-                cancelCountdown()
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (matches.isNullOrEmpty()) {
-                    cb.onResult("", preferredLocale.language)
-                    return
-                }
-                val text = matches[0]
-                val lang = extractLang(results)
-                preferredLocale = localeFor(lang)
-                Log.d(TAG, "Result: \"$text\" [$lang]")
-                cb.onResult(text, lang)
-            }
-
-            override fun onError(error: Int) {
-                cancelCountdown()
-                if (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                ) {
-                    cb.onResult("", preferredLocale.language)
-                } else {
-                    cb.onError(errorMsg(error))
-                }
-            }
-
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(v: Float) {}
-            override fun onBufferReceived(b: ByteArray?) {}
-            override fun onEndOfSpeech() { cancelCountdown() }
-            override fun onPartialResults(p: Bundle?) {}
-            override fun onEvent(t: Int, p: Bundle?) {}
-        })
-
-        recognizer?.startListening(buildIntent(preferredLocale))
-    }
-
-    fun stopListening() {
-        cancelCountdown()
-        recognizer?.stopListening()
-    }
-
-    fun speak(text: String, langCode: String, cb: SpeakCallback? = null) {
-        if (!ttsReady || tts == null) {
-            cb?.onSpeakDone()
-            return
-        }
-
-        val locale = localeFor(langCode)
-        val res = tts?.setLanguage(locale)
-        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-            Log.w(TAG, "TTS lang $locale not supported, falling back to English")
-            tts?.setLanguage(Locale.ENGLISH)
-        }
-
-        val uid = "glimpse_${System.currentTimeMillis()}"
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) { handler.post { cb?.onSpeakStart() } }
-            override fun onDone(id: String?) { handler.post { cb?.onSpeakDone() } }
-            @Deprecated("Deprecated in API 21")
-            override fun onError(id: String?) { handler.post { cb?.onSpeakDone() } }
-        })
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, uid)
-    }
-
-    fun stopSpeaking() { tts?.stop() }
-    fun isSpeaking() = tts?.isSpeaking == true
-
-    fun destroy() {
-        cancelCountdown()
-        recognizer?.destroy()
-        recognizer = null
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
-    }
-
-    private fun buildIntent(locale: Locale) =
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale.toLanguageTag())
-            putExtra(
-                "android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
-                arrayOf("te-IN", "hi-IN", "ta-IN", "en-US")
-            )
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
-        }
-
-    private fun extractLang(results: Bundle?): String {
-        val raw = results?.getString("android.speech.extra.LANGUAGE") ?: ""
-        return if (raw.isNotBlank()) raw.take(2).lowercase()
-        else preferredLocale.language
-    }
-
-    private fun localeFor(code: String) = when (code.take(2).lowercase()) {
-        "te" -> Locale.forLanguageTag("te-IN")
-        "hi" -> Locale.forLanguageTag("hi-IN")
-        "ta" -> Locale.forLanguageTag("ta-IN")
-        "kn" -> Locale.forLanguageTag("kn-IN")
-        "ml" -> Locale.forLanguageTag("ml-IN")
-        else -> Locale.ENGLISH
-    }
-
-    private fun startCountdown(secs: Int, cb: ListenCallback) {
-        var left = secs
-        val tick = object : Runnable {
-            override fun run() {
-                if (left > 0) {
-                    cb.onCountdown(left--)
-                    handler.postDelayed(this, 1000)
-                }
-            }
-        }
-        countdownRunnable = tick
-        handler.post(tick)
-    }
-
-    private fun cancelCountdown() {
-        countdownRunnable?.let { handler.removeCallbacks(it) }
-        countdownRunnable = null
-    }
-
-    private fun errorMsg(code: Int) = when (code) {
-        SpeechRecognizer.ERROR_AUDIO -> "Microphone error."
-        SpeechRecognizer.ERROR_NETWORK -> "Network error during recognition."
-        SpeechRecognizer.ERROR_NOT_ENOUGH_PERMISSIONS -> "Microphone permission denied."
-        else -> "Speech error (code $code)."
-    }
+    fun stopSpeaking() { active?.let { main.removeCallbacksAndMessages(it) }; active = null; pending = null; engine.stop() }
+    fun destroy() { stopSpeaking(); engine.shutdown() }
 }

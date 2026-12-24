@@ -1,5 +1,6 @@
 package com.glimpse.app.service
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,7 +13,6 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.media.AudioManager
 import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
@@ -61,7 +61,6 @@ class FloatingWindowService : Service() {
         private const val TAG = "GlimpseService"
         private const val CHANNEL_ID = "glimpse_channel"
         private const val NOTIF_ID = 1001
-        private const val LISTEN_SECS = 3
         private const val ACTION_STOP = "com.glimpse.app.ACTION_STOP"
 
         const val EXTRA_RESULT_CODE = "result_code"
@@ -84,8 +83,8 @@ class FloatingWindowService : Service() {
     private var state = State.IDLE
 
     private lateinit var wm: WindowManager
+    private val overlayContext by lazy { android.view.ContextThemeWrapper(this, R.style.Theme_Glimpse) }
     private lateinit var mpm: MediaProjectionManager
-    private lateinit var audio: AudioManager
     private lateinit var gemini: GeminiClient
     private lateinit var voice: VoiceManager
 
@@ -104,7 +103,7 @@ class FloatingWindowService : Service() {
     private var screenDpi = 0
 
     private var capturedBmp: Bitmap? = null
-    private var lastLang = "en"
+    private var questionJob: kotlinx.coroutines.Job? = null
 
     private var touchX0 = 0f
     private var touchY0 = 0f
@@ -117,15 +116,14 @@ class FloatingWindowService : Service() {
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        audio = getSystemService(AUDIO_SERVICE) as AudioManager
-        gemini = GeminiClient(BuildConfig.GEMINI_API_KEY)
         voice = VoiceManager(this)
 
         resolveDisplayMetrics()
         createChannel()
 
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                (if (Build.VERSION.SDK_INT >= 30 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         } else {
             0
         }
@@ -133,14 +131,14 @@ class FloatingWindowService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) return START_NOT_STICKY
+        if (intent == null) { stopSelf(); return START_NOT_STICKY }
 
         if (intent.action == ACTION_STOP) {
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val code = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
+        val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
         val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
         } else {
@@ -148,28 +146,36 @@ class FloatingWindowService : Service() {
             intent.getParcelableExtra(EXTRA_RESULT_DATA)
         }
 
-        if (code != -1 && data != null) {
-            teardown()
-            projection = mpm.getMediaProjection(code, data).also { mp ->
-                mp.registerCallback(object : MediaProjection.Callback() {
-                    override fun onStop() {
-                        Log.w(TAG, "MediaProjection stopped")
-                        projection = null
-                        handler.post {
-                            showText("⚠️ Screen capture stopped. Open Glimpse and tap Launch.")
-                        }
-                    }
-                }, handler)
-            }
+        if (code != Activity.RESULT_OK || data == null) {
+            stopSelf()
+            return START_NOT_STICKY
         }
-
+        val key = com.glimpse.app.api.CaptureSession.takeKey()
+        if (!BuildConfig.MOCK_ANALYSIS && key.isNullOrBlank()) { stopSelf(); return START_NOT_STICKY }
+        gemini = GeminiClient(key.orEmpty())
+        teardown()
+        val session = try {
+            mpm.getMediaProjection(code, data)
+        } catch (_: SecurityException) {
+            null // Consent was revoked or the grant was already consumed.
+        }
+        if (session == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        projection = session
+        session.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (projection === session) stopSelf()
+            }
+        }, handler)
         addFab()
-        handler.postDelayed({ if (fabView == null) addFab() }, 1000)
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
         voice.destroy()
         removeFab()
         removeResult()
@@ -209,7 +215,7 @@ class FloatingWindowService : Service() {
         }
 
         try {
-            val v = LayoutInflater.from(this).inflate(R.layout.floating_button, null)
+            val v = LayoutInflater.from(overlayContext).inflate(R.layout.floating_button, null)
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -226,7 +232,7 @@ class FloatingWindowService : Service() {
             wm.addView(v, params)
             fabView = v
         } catch (e: Exception) {
-            Log.e(TAG, "addFab failed: ${e.message}")
+            Log.e(TAG, "Could not create capture overlay", e)
             handler.postDelayed({ fabView = null; addFab() }, 800)
         }
     }
@@ -278,10 +284,7 @@ class FloatingWindowService : Service() {
 
     private fun doCapture() {
         try {
-            imageReader?.close()
-            imageReader = null
-            virtualDisplay?.release()
-            virtualDisplay = null
+            val session = checkNotNull(projection) { "Open Glimpse and grant screen capture again." }
 
             val captured = AtomicBoolean(false)
             val reader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
@@ -303,7 +306,12 @@ class FloatingWindowService : Service() {
                 }
             }, handler)
 
-            virtualDisplay = projection?.createVirtualDisplay(
+            // Android 14+ permits one virtual display per consent grant. Detach its
+            // surface between taps so we only acquire a frame on explicit request.
+            val display = virtualDisplay
+            if (display != null) {
+                display.surface = reader.surface
+            } else virtualDisplay = session.createVirtualDisplay(
                 "GlimpseCapture",
                 screenW,
                 screenH,
@@ -312,12 +320,7 @@ class FloatingWindowService : Service() {
                 reader.surface,
                 null,
                 handler
-            ) ?: run {
-                fabView?.visibility = View.VISIBLE
-                state = State.IDLE
-                showText("❌ Virtual display failed. Tap Launch in Glimpse again.")
-                return
-            }
+            ) ?: error("Could not create capture display")
 
             // Timeout guard if no frame arrives
             handler.postDelayed({
@@ -338,8 +341,7 @@ class FloatingWindowService : Service() {
     }
 
     private fun cleanupCaptureSurface() {
-        virtualDisplay?.release()
-        virtualDisplay = null
+        virtualDisplay?.surface = null
         imageReader?.setOnImageAvailableListener(null, null)
         imageReader?.close()
         imageReader = null
@@ -354,8 +356,10 @@ class FloatingWindowService : Service() {
         if (externalCallback != null) {
             state = State.IDLE
             externalCallback.onScreenshotCaptured(bmp)
+        } else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            doAnalyse(bmp, null)
         } else {
-            startListening()
+            startListening(bmp)
         }
     }
 
@@ -375,45 +379,35 @@ class FloatingWindowService : Service() {
 
     // ── Step 2: Voice Listen ──────────────────────────────────────────────────
 
-    private fun startListening() {
+    private fun startListening(bmp: Bitmap) {
         state = State.LISTENING
-        muteMedia(true)
-        showText("🎤 Listening… $LISTEN_SECS\nAsk in Telugu / Hindi / Tamil / English\n(silence = auto-describe)")
-
-        voice.startListening(LISTEN_SECS, object : VoiceManager.ListenCallback {
-            override fun onListening() {
-                showText("🎤 Listening… $LISTEN_SECS\nAsk in Telugu / Hindi / Tamil / English")
-            }
-
-            override fun onCountdown(secondsLeft: Int) {
-                showText("🎤 Listening… $secondsLeft\nAsk in Telugu / Hindi / Tamil / English")
-            }
-
-            override fun onResult(text: String, langCode: String) {
-                muteMedia(false)
-                lastLang = langCode
-                capturedBmp?.let { doAnalyse(it, text, langCode) }
-            }
-
-            override fun onError(message: String) {
-                muteMedia(false)
-                Log.w(TAG, "Voice error: $message — falling back to describe mode")
-                capturedBmp?.let { doAnalyse(it, "", lastLang) }
-            }
-        })
+        showText("Listening… Ask about this screen in your own language, then pause.")
+        questionJob = scope.launch {
+            val clip = try { com.glimpse.app.voice.QuestionRecorder.listen() }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { state = State.IDLE; showText("Microphone unavailable. Check permission and tap again."); return@launch }
+            doAnalyse(bmp, clip)
+        }
     }
 
-    // ── Step 3: Gemini Analysis ───────────────────────────────────────────────
-
-    private fun doAnalyse(bmp: Bitmap, question: String, lang: String) {
+    private fun doAnalyse(bmp: Bitmap, audio: ByteArray?) {
+        val lang = resources.configuration.locales[0].toLanguageTag()
         state = State.ANALYSING
-        showText(
-            if (question.isNotBlank()) "🤖 Thinking… \"$question\""
-            else "🤖 Analysing screenshot…"
-        )
-
-        scope.launch {
-            val result = gemini.analyzeScreenshot(bmp, question, lang)
+        showText(if (audio != null) "Answering your question…" else "Describing the screen…")
+        questionJob = scope.launch {
+            val result = if (BuildConfig.DEBUG && BuildConfig.MOCK_ANALYSIS) {
+                // Inspect the actual frame via adb run-as; overwrite it on each tap.
+                // This branch is excluded from release builds and makes no API request.
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    try {
+                        val file = java.io.File(cacheDir, "debug-capture.png")
+                        check(file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) })
+                        GeminiClient.ApiResult(true, "Offline test: captured ${bmp.width} by ${bmp.height} pixels.", detectedLanguage = lang)
+                    } catch (_: Exception) {
+                        GeminiClient.ApiResult(false, "", "Could not save the local test frame.")
+                    }
+                }
+            } else gemini.analyzeScreenshot(bmp, audio, lang)
             if (result.success) {
                 showText(result.response)
                 doSpeak(result.response, result.detectedLanguage)
@@ -431,6 +425,7 @@ class FloatingWindowService : Service() {
         voice.speak(text, lang, object : VoiceManager.SpeakCallback {
             override fun onSpeakStart() {}
             override fun onSpeakDone() { state = State.IDLE }
+            override fun onSpeakError(message: String) { state = State.IDLE; showText("$text\n\nRead-aloud: $message") }
         })
     }
 
@@ -439,7 +434,8 @@ class FloatingWindowService : Service() {
     private fun showText(text: String) {
         handler.post {
             if (resultView == null) {
-                val ov = ResultOverlayView(this) {
+                val ov = ResultOverlayView(overlayContext) {
+                    questionJob?.cancel()
                     voice.stopSpeaking()
                     removeResult()
                     state = State.IDLE
@@ -468,13 +464,10 @@ class FloatingWindowService : Service() {
         }
     }
 
-    private fun muteMedia(mute: Boolean) {
-        val dir = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
-        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
-    }
-
     private fun teardown() {
         cleanupCaptureSurface()
+        virtualDisplay?.release()
+        virtualDisplay = null
         projection?.stop()
         projection = null
     }

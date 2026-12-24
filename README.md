@@ -1,149 +1,47 @@
-# Glimpse — Floating AI Screen & Voice Assistant
+# Glimpse
 
-**Glimpse** is an Android floating screen-capture and multilingual AI voice assistant built with Kotlin, Android's `WindowManager` overlay, `MediaProjection` API, and Gemini Vision AI — paired with a zero-dependency **Local Web Demo** so anyone can test the full workflow right on desktop.
+Ask a question about the Android screen you’re already looking at. Tap Glimpse’s floating camera, speak, and pause. Glimpse uses the screenshot and your question together, then displays the answer in **the language you spoke**. Android reads it aloud when a matching voice is available. There’s no language picker.
 
-## Live Demo
+**[Watch the 19-second Android demo](https://rakeshkonkimalla.github.io/portfolio/#glimpse-demo)** · [Try the browser simulation](https://rakeshkonkimalla.github.io/Glimpse/) · [Device tests and release checklist](ANDROID-RELEASE.md)
 
-🚀 **Try the Live Deployed Web Demo:** [https://rakeshkonkimalla.github.io/Glimpse/](https://rakeshkonkimalla.github.io/Glimpse/)
+[<img src="docs/glimpse-telugu-preview.jpg" width="220" alt="Android Clock with a Glimpse overlay answering in Telugu. Watch the captioned demo.">](https://rakeshkonkimalla.github.io/portfolio/#glimpse-demo)
 
-![Glimpse Interactive Demo](docs/glimpse-demo.gif)
+### An English screen, a Telugu question
 
-> 🎬 **Full-resolution MP4 video:** [`docs/glimpse-demo.mp4`](docs/glimpse-demo.mp4)
+> **Question:** ఈ స్క్రీన్ మీద ఉన్న రెండు అలారాల సమయాలు ఏమిటి? *(What are the times of the two alarms on this screen?)*
+> **Answer:** ఉదయం 8:30, ఉదయం 9:00. *(8:30 AM and 9:00 AM.)*
 
-The demo above walks through Glimpse capturing screens via the floating `📷` button and answering in **English**, **Telugu (తెలుగు)**, **Hindi (हिन्दी)**, and **Tamil (தமிழ்)** across real-world flows (UPI Payment confirmation, IRCTC Vande Bharat train ticket, and Android Accessibility Settings).
+The recording uses a virtual Pixel, a prerecorded Telugu question, a real Android Clock capture, and a live Gemini answer. The spoken answer in the video is **added narration**, not captured phone audio. Telugu read-aloud was separately confirmed on a Vivo phone. The browser simulation uses sample screens and canned answers on GitHub Pages; it doesn’t run the Android app.
 
----
+## Try it on Android
 
-## How It Works
+This is a **sideloadable test app**, not a Google Play release. Build with JDK 17 and Android SDK Platform 35. The minimum supported API level is 26 (Android 8). No provider key is needed at build time.
 
-```text
-Tap Floating 📷 Button (WindowManager TYPE_APPLICATION_OVERLAY)
-   │
-   ▼
-1. CAPTURING   — Hide floating button & capture screen via MediaProjection + ImageReader -> Bitmap
-   │
-   ▼
-2. LISTENING   — Open microphone for 3s (English / Telugu / Hindi / Tamil); silence = auto-describe
-   │
-   ▼
-3. ANALYSING   — Send JPEG-encoded Bitmap + voice prompt to Gemini Vision (gemini-2.0-flash)
-   │
-   ▼
-4. SPEAKING    — Display floating ResultOverlayView card (copy/dismiss) + read aloud via TTS 🔊
-   │
-   ▼
-5. IDLE        — Ready for the next capture anywhere on the phone
+```sh
+cd android
+./gradlew assembleDebug   # APK: app/build/outputs/apk/debug/app-debug.apk
+./gradlew installDebug    # With an authorized USB-debugging device connected
 ```
 
----
+1. Open **Glimpse → Grant Permissions**. Allow the floating overlay and notifications when requested. Enable microphone access for spoken questions.
+2. Tap **Launch Glimpse**, enter your own Gemini API key for this session, and approve Android’s screen-sharing prompt. Start with **a single app** and non-sensitive content.
+3. Open Clock, tap the floating camera, ask a question, and pause. With no microphone permission or no speech, Glimpse describes the screen in the phone’s language instead.
+4. Use **Stop** in the persistent notification to end sharing. Protected screens can hide overlays or block capture.
 
-## Key Features
+**No spoken answer?** Tap **Test Telugu voice** on Glimpse’s launch screen. It tests the same playback code without a key, screenshot, or network request to Gemini. If Android reports missing voice data, open **Text-to-speech** in Settings and install the matching voice. If playback finishes silently, check media volume and Bluetooth output.
 
-### Android Application (`android/`)
-- **Draggable Floating Capture Button (`WindowManager`)**: Uses `SYSTEM_ALERT_WINDOW` and `TYPE_APPLICATION_OVERLAY` to float over any app. Distinguishes drag gestures from tap gestures.
-- **Android 14 & 15 Compliant Foreground Service**: Declares `FOREGROUND_SERVICE_MEDIA_PROJECTION` and `android:foregroundServiceType="mediaProjection"` in `AndroidManifest.xml`, invokes `ServiceCompat.startForeground(...)` with `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION`, handles `POST_NOTIFICATIONS` on Android 13+, and cleanly processes the notification **Stop** action (`ACTION_STOP`).
-- **Event-Driven Screen Capture (`MediaProjection` + `ImageReader`)**: Uses `ImageReader.OnImageAvailableListener` with a timeout guard, `WindowMetrics` on API 30+, and proper `Bitmap` recycling.
-- **Pluggable AI Callback (`ScreenCaptureCallback`)**: Decouples screenshot capture (`Bitmap`) from the AI upload pipeline so you can plug in Gemini, OpenAI, or any custom vision backend.
-- **Multilingual Voice + TTS (`VoiceManager`)**: Speech-to-Text (`te-IN`, `hi-IN`, `ta-IN`, `en-US`) with a 3-second countdown and automatic Text-to-Speech read-aloud in the user's language.
-- **Secure Gemini Vision Client (`GeminiClient`)**: Calls `gemini-2.0-flash` using the `x-goog-api-key` HTTP header (instead of exposing keys in URL query strings) and scales bitmaps to 1280px JPEG for fast uploads.
-- **Floating Result Card (`ResultOverlayView`)**: Scrollable overlay with one-tap copy-to-clipboard and dismiss.
+## How a tap becomes an answer
 
-### Interactive Local Web Demo (`web-demo/`)
-- **Zero external npm dependencies** (pure Node.js 18+ HTTP server + Vanilla HTML/CSS/JS).
-- **Simulated Android Phone Mode**: Preloaded realistic screens (UPI Payment, IRCTC Train Ticket, Android Accessibility Settings) rendered to a real Canvas JPEG `Bitmap` on capture.
-- **Live Screen Capture Mode**: Uses the browser's `navigator.mediaDevices.getDisplayMedia()` API (mirroring Android's `MediaProjection`) to capture any real desktop window or browser tab.
-- **Draggable Floating `📷` Button & Live State Machine**: Visualizes `IDLE → CAPTURING → LISTENING → ANALYSING → SPEAKING → IDLE` in real time.
-- **Browser Voice Input + TTS**: Optional 3-second Web Speech API microphone input + `speechSynthesis` read-aloud in English, Telugu, Hindi, and Tamil.
-- **Offline Demo Mode + Live Gemini Mode**: Works out of the box with no API key, or switches automatically to live Gemini Vision when `GEMINI_API_KEY` is provided.
+- **Capture:** A Kotlin foreground service hides the overlay and uses `MediaProjection` and `ImageReader` to acquire one frame. Android 14+ allows one virtual display per consent grant: Glimpse reuses the display but detaches its surface between taps.
+- **Listen:** `QuestionRecorder` captures the question into memory. It stops after a pause, four seconds without speech, or a twelve-second recording limit. It does not save microphone input to disk.
+- **Answer:** `GeminiClient` sends a scaled JPEG and optional WAV clip to `gemini-3.5-flash-lite`. Gemini returns answer text and a language tag. The floating result card offers copy and dismiss; `VoiceManager` asks Android for a matching voice and reports playback failures.
 
----
+**Data and cost:** Each camera tap sends that selected screen image and optional voice clip to Google Gemini using your key. The key is held in memory for the session, not compiled into the APK. Provider usage charges may apply. Avoid capturing passwords, payment details, or private conversations.
 
-## Project Structure
+## What was tested
 
-```text
-Glimpse/
-├── README.md
-├── .gitignore
-├── docs/
-│   ├── glimpse-demo.gif               # Auto-playing README demo
-│   ├── glimpse-demo.mp4               # Full-resolution H.264 demo video
-│   └── glimpse-preview.png            # Static UI preview screenshot
-├── android/
-│   ├── build.gradle
-│   ├── settings.gradle
-│   ├── gradle.properties
-│   ├── local.properties.template
-│   └── app/
-│       ├── build.gradle
-│       ├── proguard-rules.pro
-│       └── src/main/
-│           ├── AndroidManifest.xml
-│           ├── java/com/glimpse/app/
-│           │   ├── api/GeminiClient.kt
-│           │   ├── capture/ScreenCaptureCallback.kt
-│           │   ├── service/FloatingWindowService.kt
-│           │   ├── ui/MainActivity.kt
-│           │   ├── ui/PermissionActivity.kt
-│           │   ├── ui/ResultOverlayView.kt
-│           │   └── voice/VoiceManager.kt
-│           └── res/
-│               ├── drawable/          # ic_camera, ic_close, ic_copy
-│               ├── layout/            # activity_main, floating_button, view_result_overlay
-│               ├── mipmap-anydpi-v26/ # adaptive launcher icons
-│               └── values/            # colors, strings, themes
-└── web-demo/
-    ├── package.json
-    ├── .env.example
-    ├── server.mjs                     # Secure Node.js server + Gemini API proxy
-    └── public/
-        ├── index.html
-        ├── styles.css
-        └── app.js
-```
+On an Android 15 virtual Pixel, two consecutive taps captured Clock and Contacts under one consent grant. Stopping the service removed its projection, overlay, and notification. On a physical Vivo, the test APK installed and Telugu playback was confirmed.
 
----
+A useful failure: on two controlled Clock screenshots, Gemini read all four alarm schedules correctly but misread **two of four switch states**. The current request tells it not to infer a toggle from color or position alone. That is a guardrail, not an accuracy guarantee. See the [test evidence and reproducible check](ANDROID-RELEASE.md).
 
-## Quick Start
-
-### 1. Run the Local Interactive Demo (macOS / Linux / Windows)
-
-Requires **Node.js 18+**.
-
-```bash
-cd web-demo
-npm start
-```
-
-Open **[http://localhost:3000](http://localhost:3000)** in your browser.
-
-To enable **Live Gemini Vision AI** on real screenshots (instead of Offline Demo Mode):
-
-```bash
-GEMINI_API_KEY="your-gemini-api-key" npm start
-```
-
-### 2. Build & Run the Android App
-
-1. Open the `android/` directory in **Android Studio** (Iguana / Ladybug or newer, JDK 17).
-2. Copy `android/local.properties.template` to `android/local.properties` and set:
-   ```properties
-   GEMINI_API_KEY=AIza...
-   sdk.dir=/path/to/your/Android/sdk
-   ```
-3. Run on an Android 8.0–15 device or emulator (`minSdk 26`, `targetSdk 35`).
-4. In the app:
-   - Tap **Grant Permissions** (Overlay → Microphone → Notifications).
-   - Tap **Launch Glimpse** and approve the system screen-capture prompt.
-   - Drag the floating `📷` button over any app and tap it to ask Glimpse about your screen.
-
----
-
-## Permissions Summary (Android)
-
-| Permission | Purpose |
-|---|---|
-| `SYSTEM_ALERT_WINDOW` | Draw the floating `📷` capture button and `ResultOverlayView` card over other apps |
-| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Keep screen capture running reliably on Android 14 & 15 |
-| `POST_NOTIFICATIONS` | Display the persistent foreground service notification with a quick **Stop** button (Android 13+) |
-| `RECORD_AUDIO` | Capture 3-second multilingual voice questions |
-| `INTERNET` | Send scaled screenshot + prompt to Gemini Vision API |
+To run the separate web simulation locally, use Node.js 18+ and run `cd web-demo && npm start`, then open <http://localhost:3000>. No API key is needed for the sample walkthrough.
